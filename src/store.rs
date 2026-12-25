@@ -84,7 +84,7 @@ pub fn save(path: &Path, index: &StoredIndex) -> io::Result<()> {
         );
         let _ = writeln!(out, "vec {}", floats(vec));
     }
-    fs::write(path, out)
+    write_atomic(path, &out)
 }
 
 pub fn load(path: &Path) -> io::Result<StoredIndex> {
@@ -112,6 +112,15 @@ pub fn load(path: &Path) -> io::Result<StoredIndex> {
             .ok_or_else(|| bad("missing idf line"))?,
     )?;
 
+    if dim == 0 || dim > 8192 {
+        return Err(bad("implausible dim — file may be corrupt"));
+    }
+    if idf.len() != dim {
+        return Err(bad("idf length does not match dim — file may be corrupt"));
+    }
+    if count > 10_000_000 {
+        return Err(bad("implausible chunk count — file may be corrupt"));
+    }
     let mut chunks = Vec::with_capacity(count);
     let mut vectors = Vec::with_capacity(count);
     for _ in 0..count {
@@ -139,7 +148,11 @@ pub fn load(path: &Path) -> io::Result<StoredIndex> {
         let vrest = vline
             .strip_prefix("vec ")
             .ok_or_else(|| bad("expected vec line"))?;
-        vectors.push(parse_floats(vrest)?);
+        let vec = parse_floats(vrest)?;
+        if vec.len() != dim {
+            return Err(bad("vector length does not match dim — file may be corrupt"));
+        }
+        vectors.push(vec);
     }
     Ok(StoredIndex {
         dim,
@@ -147,4 +160,69 @@ pub fn load(path: &Path) -> io::Result<StoredIndex> {
         chunks,
         vectors,
     })
+}
+
+/// Atomically write `contents` to `path` (temp file + rename), so a
+/// crash mid-save never leaves a half-written index behind.
+fn write_atomic(path: &Path, contents: &str) -> io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    fs::write(&tmp, contents)?;
+    fs::rename(&tmp, path)
+}
+
+// ---------- server document persistence ----------
+//
+// The server keeps the source documents (not just vectors) so a
+// restart restores the exact same collection, and re-indexing after
+// an embedder upgrade stays possible.
+//
+// ```text
+// RUSTRAGDOCS1
+// docs 2
+// doc <escaped name>
+// text <escaped full text>
+// ... (doc/text pairs repeat)
+// ```
+
+pub fn save_docs(path: &Path, docs: &[(String, String)]) -> io::Result<()> {
+    let mut out = String::new();
+    out.push_str("RUSTRAGDOCS1\n");
+    let _ = writeln!(out, "docs {}", docs.len());
+    for (name, text) in docs {
+        let _ = writeln!(out, "doc {}", escape(name));
+        let _ = writeln!(out, "text {}", escape(text));
+    }
+    write_atomic(path, &out)
+}
+
+pub fn load_docs(path: &Path) -> io::Result<Vec<(String, String)>> {
+    let raw = fs::read_to_string(path)?;
+    let mut lines = raw.lines();
+    let bad = |msg: &str| io::Error::new(io::ErrorKind::InvalidData, msg.to_string());
+    if lines.next() != Some("RUSTRAGDOCS1") {
+        return Err(bad("not a RustRAG docs file (missing RUSTRAGDOCS1 header)"));
+    }
+    let count: usize = lines
+        .next()
+        .and_then(|l| l.strip_prefix("docs "))
+        .and_then(|v| v.parse().ok())
+        .ok_or_else(|| bad("missing docs count"))?;
+    if count > 100_000 {
+        return Err(bad("implausible docs count — file may be corrupt"));
+    }
+    let mut docs = Vec::with_capacity(count);
+    for _ in 0..count {
+        let name = lines
+            .next()
+            .and_then(|l| l.strip_prefix("doc "))
+            .map(unescape)
+            .ok_or_else(|| bad("expected doc line"))?;
+        let text = lines
+            .next()
+            .and_then(|l| l.strip_prefix("text "))
+            .map(unescape)
+            .ok_or_else(|| bad("expected text line"))?;
+        docs.push((name, text));
+    }
+    Ok(docs)
 }

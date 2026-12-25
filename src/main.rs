@@ -1,17 +1,19 @@
 //! RustRAG CLI.
 //!
 //! ```text
-//! rustrag index <file.txt> [--chunk-words N] [--overlap N] [--dim N] [--out FILE]
+//! rustrag index <file.txt|file.md> [more files...] [--chunk-words N] [--overlap N] [--dim N] [--out FILE]
 //! rustrag search "your question" [--top K] [--index FILE] [--hnsw] [--ef N]
 //! rustrag bench [--n N] [--dim N] [--queries N] [--ef N]
-//! rustrag serve [--port 8080] [--no-preload]
+//! rustrag serve [--port 8080] [--no-preload] [--data FILE] [--no-persist]
 //! ```
 
+use rustrag::answer::{self, Source};
 use rustrag::bench;
 use rustrag::chunk::chunk_text;
 use rustrag::embed::{Embedder, TfIdfHashEmbedder};
 use rustrag::hnsw::HnswIndex;
 use rustrag::index::BruteForceIndex;
+use rustrag::ingest;
 use rustrag::store::{self, StoredIndex};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -23,10 +25,10 @@ fn usage() {
     eprintln!(
         "RustRAG — fast, private, local document search\n\n\
          USAGE:\n  \
-         rustrag index <file.txt> [--chunk-words 120] [--overlap 20] [--dim 384] [--out rustrag.index]\n  \
+         rustrag index <file.txt|file.md> [more...] [--chunk-words 120] [--overlap 20] [--dim 384] [--out rustrag.index]\n  \
          rustrag search \"your question\" [--top 5] [--index rustrag.index] [--hnsw] [--ef 64]\n  \
          rustrag bench [--n 10000] [--dim 384] [--queries 100] [--ef 64]\n  \
-         rustrag serve [--port 8080] [--no-preload]   dashboard + JSON API"
+         rustrag serve [--port 8080] [--no-preload] [--data rustrag-server.data] [--no-persist]   dashboard + JSON API"
     );
 }
 
@@ -43,7 +45,7 @@ fn positional(args: &[String]) -> Option<&String> {
     while i < args.len() {
         if args[i].starts_with("--") {
             // --hnsw is boolean; every other flag takes a value.
-            i += if args[i] == "--hnsw" || args[i] == "--no-preload" { 1 } else { 2 };
+            i += if matches!(args[i].as_str(), "--hnsw" | "--no-preload" | "--no-persist") { 1 } else { 2 };
         } else {
             return Some(&args[i]);
         }
@@ -58,33 +60,61 @@ fn flag_usize(args: &[String], name: &str, default: usize) -> usize {
 }
 
 fn cmd_index(args: &[String]) -> Result<(), String> {
-    let file = positional(args).ok_or("index: missing <file.txt>")?;
+    // All positional args are files (flags consume their values).
+    let mut files: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i].starts_with("--") {
+            i += 2;
+        } else {
+            files.push(args[i].clone());
+            i += 1;
+        }
+    }
+    if files.is_empty() {
+        return Err("index: missing <file.txt|file.md> (one or more)".to_string());
+    }
     let chunk_words = flag_usize(args, "--chunk-words", 120);
     let overlap = flag_usize(args, "--overlap", 20);
+    if chunk_words == 0 || overlap >= chunk_words {
+        return Err(format!(
+            "invalid chunking: --overlap ({overlap}) must be smaller than --chunk-words ({chunk_words})"
+        ));
+    }
     let dim = flag_usize(args, "--dim", DEFAULT_DIM);
+    if !(32..=8192).contains(&dim) {
+        return Err(format!("invalid --dim {dim}: use 32..=8192 (384 is a good default)"));
+    }
     let out = PathBuf::from(flag(args, "--out").unwrap_or_else(|| DEFAULT_INDEX.to_string()));
 
-    let text = std::fs::read_to_string(file).map_err(|e| format!("cannot read {file}: {e}"))?;
-    let words = text.split_whitespace().count();
-    let chunks = chunk_text(&text, chunk_words, overlap);
-    if chunks.is_empty() {
-        return Err(format!("{file} contains no text"));
+    let mut all_chunks = Vec::new();
+    let mut total_words = 0usize;
+    for file in &files {
+        let raw = std::fs::read_to_string(file)
+            .map_err(|e| format!("cannot read {file}: {e}"))?;
+        let doc = ingest::prepare(file, &raw)?;
+        total_words += doc.words;
+        let mut chunks = chunk_text(&doc.text, chunk_words, overlap);
+        for c in &mut chunks {
+            c.id += all_chunks.len();
+        }
+        println!("  {}: {} words -> {} chunks", doc.name, doc.words, chunks.len());
+        all_chunks.extend(chunks);
     }
 
-    let embedder = TfIdfHashEmbedder::fit(dim, chunks.iter().map(|c| c.text.as_str()));
-    let vectors: Vec<Vec<f32>> = chunks.iter().map(|c| embedder.embed(&c.text)).collect();
-
+    let embedder = TfIdfHashEmbedder::fit(dim, all_chunks.iter().map(|c| c.text.as_str()));
+    let vectors: Vec<Vec<f32>> = all_chunks.iter().map(|c| embedder.embed(&c.text)).collect();
+    let n_chunks = all_chunks.len();
+    let n_files = files.len();
     let stored = StoredIndex {
         dim,
         idf: embedder.idf.clone(),
-        chunks,
+        chunks: all_chunks,
         vectors,
     };
-    let n_chunks = stored.chunks.len();
     store::save(&out, &stored).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
-
     println!(
-        "Indexed {file}: {words} words -> {n_chunks} chunks ({chunk_words} words, {overlap} overlap), dim {dim}"
+        "Indexed {n_files} file(s): {total_words} words -> {n_chunks} chunks ({chunk_words} words, {overlap} overlap), dim {dim}"
     );
     println!("Index written to {}", out.display());
     Ok(())
@@ -124,6 +154,24 @@ fn cmd_search(args: &[String]) -> Result<(), String> {
         stored.chunks.len(),
         if use_hnsw { "HNSW" } else { "brute force" }
     );
+    let sources: Vec<Source> = hits
+        .iter()
+        .map(|h| Source {
+            document: "index",
+            text: &stored.chunks[h.id].text,
+            score: h.score,
+        })
+        .collect();
+    let ans = answer::compose(&query, &sources);
+    println!(
+        "\nAnswer (confidence {:.0}%, {}):\n{}",
+        ans.confidence * 100.0,
+        ans.confidence_label,
+        ans.text
+    );
+    if ans.found {
+        println!("\nSources:");
+    }
     for (rank, hit) in hits.iter().enumerate() {
         let chunk = &stored.chunks[hit.id];
         let preview: String = chunk.text.chars().take(300).collect();
@@ -158,7 +206,11 @@ fn cmd_bench(args: &[String]) -> Result<(), String> {
 fn cmd_serve(args: &[String]) -> Result<(), String> {
     let port = flag_usize(args, "--port", 8080) as u16;
     let preload = !args.iter().any(|a| a == "--no-preload");
-    rustrag::server::serve(port, preload)
+    let persist = !args.iter().any(|a| a == "--no-persist");
+    let data = PathBuf::from(
+        flag(args, "--data").unwrap_or_else(|| "rustrag-server.data".to_string()),
+    );
+    rustrag::server::serve(port, preload, persist.then_some(data))
 }
 
 fn main() -> ExitCode {

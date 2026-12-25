@@ -1,21 +1,28 @@
 //! Tiny std-only HTTP server: dashboard + JSON API. No external crates.
 //!
 //! ```text
-//! rustrag serve [--port 8080] [--no-preload]
+//! rustrag serve [--port 8080] [--no-preload] [--data FILE] [--no-persist]
 //!   GET  /            dashboard (embedded dashboard.html)
-//!   GET  /api/stats   {documents, chunks, dim, docs:[{name,chunks}]}
+//!   GET  /api/stats   {documents, chunks, dim, docs:[{name,chunks}], ...}
 //!   POST /api/index   raw text body (or JSON {"name","text"}); ?name=file.txt
 //!                     -> {document, chunks, total_chunks, documents, words}
+//!                     400 {error} for empty/binary/PDF/oversized input
 //!   POST /api/search  JSON {"query":"...","top":5}
-//!                     -> {query, latency_us, latency_ms, results:[...]}
+//!                     -> {query, answer, found, confidence,
+//!                         confidence_label, latency_us, results:[...]}
 //! ```
-//! State is in-memory; on startup, `docs/books/*.txt` (relative to cwd)
-//! are preloaded unless --no-preload. Indexing a new document refits
-//! TF-IDF over all documents and rebuilds the HNSW graph.
+//! Documents persist to the --data file (default rustrag-server.data)
+//! and are restored on restart; --no-persist keeps state in memory.
+//! First run (no data file) preloads `docs/books/*.txt` unless
+//! --no-preload. Indexing refits TF-IDF and rebuilds the HNSW graph.
 
+use crate::answer::{self, Source};
 use crate::chunk::{chunk_text, Chunk};
 use crate::embed::{Embedder, TfIdfHashEmbedder};
 use crate::hnsw::HnswIndex;
+use crate::ingest;
+use crate::store;
+use std::path::PathBuf;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
@@ -28,7 +35,8 @@ const OVERLAP: usize = 20;
 
 #[derive(Default)]
 struct State {
-    docs: Vec<(String, String)>, // (name, raw text)
+    docs: Vec<(String, String)>, // (name, cleaned text)
+    data_path: Option<PathBuf>,
     chunks: Vec<(String, Chunk)>, // (doc name, chunk)
     embedder: Option<TfIdfHashEmbedder>,
     hnsw: Option<HnswIndex>,
@@ -56,6 +64,13 @@ impl State {
         }
         self.embedder = Some(emb);
         self.hnsw = Some(hnsw);
+    }
+    fn persist(&self) {
+        if let Some(path) = &self.data_path {
+            if let Err(e) = store::save_docs(path, &self.docs) {
+                eprintln!("warning: could not persist documents to {}: {e}", path.display());
+            }
+        }
     }
     fn doc_chunk_count(&self, name: &str) -> usize {
         self.chunks.iter().filter(|(n, _)| n == name).count()
@@ -169,8 +184,8 @@ fn stats_json(st: &State) -> String {
         format!("{{\"name\":\"{}\",\"chunks\":{}}}", json_escape(n), st.doc_chunk_count(n))
     }).collect();
     format!(
-        "{{\"documents\":{},\"chunks\":{},\"dim\":{DIM},\"engine\":\"rustrag-hnsw\",\"docs\":[{}],\"bench\":{{\"n10000\":{{\"brute_us\":3113,\"hnsw_us\":185,\"speedup\":16.8,\"recall_at_10\":0.999}},\"n50000\":{{\"brute_us\":16000,\"hnsw_us\":385,\"speedup\":41.6,\"recall_at_10\":0.915}}}}}}",
-        st.docs.len(), st.chunks.len(), docs.join(",")
+        "{{\"version\":\"0.2.0\",\"persisted\":{},\"documents\":{},\"chunks\":{},\"dim\":{DIM},\"engine\":\"rustrag-hnsw\",\"docs\":[{}],\"bench\":{{\"n10000\":{{\"brute_us\":2829,\"hnsw_us\":188,\"speedup\":15.0,\"recall_at_10\":0.999}},\"n50000\":{{\"brute_us\":14988,\"hnsw_us\":338,\"speedup\":44.3,\"recall_at_10\":0.915}}}}}}",
+        st.data_path.is_some(), st.docs.len(), st.chunks.len(), docs.join(",")
     )
 }
 
@@ -244,16 +259,21 @@ fn handle(mut stream: TcpStream, state: Arc<Mutex<State>>) {
                     .map(url_decode);
                 (qname.or(filename_header).unwrap_or_else(|| "document.txt".into()), body.clone())
             };
-            if text.trim().is_empty() {
-                respond(&mut stream, "400 Bad Request", "application/json",
-                        "{\"error\":\"empty text\"}");
-                return;
-            }
-            let words = text.split_whitespace().count();
+            let doc = match ingest::prepare(&name, &text) {
+                Ok(d) => d,
+                Err(msg) => {
+                    respond(&mut stream, "400 Bad Request", "application/json",
+                            &format!("{{\"error\":\"{}\"}}", json_escape(&msg)));
+                    return;
+                }
+            };
+            let words = doc.words;
+            let name = doc.name.clone();
             let mut st = state.lock().unwrap();
             st.docs.retain(|(n, _)| n != &name);
-            st.docs.push((name.clone(), text));
+            st.docs.push((name.clone(), doc.text));
             st.rebuild();
+            st.persist();
             let out = format!(
                 "{{\"document\":\"{}\",\"chunks\":{},\"total_chunks\":{},\"documents\":{},\"words\":{words}}}",
                 json_escape(&name), st.doc_chunk_count(&name), st.chunks.len(), st.docs.len()
@@ -271,7 +291,7 @@ fn handle(mut stream: TcpStream, state: Arc<Mutex<State>>) {
             let st = state.lock().unwrap();
             let (Some(emb), Some(hnsw)) = (&st.embedder, &st.hnsw) else {
                 respond(&mut stream, "200 OK", "application/json",
-                    &format!("{{\"query\":\"{}\",\"latency_us\":0,\"latency_ms\":0,\"results\":[]}}",
+                    &format!("{{\"query\":\"{}\",\"answer\":\"Not found — nothing is indexed yet. Add a .txt/.md document first.\",\"found\":false,\"confidence\":0,\"confidence_label\":\"none\",\"latency_us\":0,\"latency_ms\":0,\"results\":[]}}",
                              json_escape(&query_text)));
                 return;
             };
@@ -294,9 +314,16 @@ fn handle(mut stream: TcpStream, state: Arc<Mutex<State>>) {
                     json_escape(&chunk.text)
                 )
             }).collect();
+            let sources: Vec<Source> = hits.iter().map(|hit| {
+                let (doc, chunk) = &st.chunks[hit.id];
+                Source { document: doc, text: &chunk.text, score: hit.score }
+            }).collect();
+            let ans = answer::compose(&query_text, &sources);
             let out = format!(
-                "{{\"query\":\"{}\",\"engine\":\"{engine}\",\"latency_us\":{latency_us},\"latency_ms\":{:.3},\"results\":[{}]}}",
-                json_escape(&query_text), latency_us as f64 / 1000.0, results.join(",")
+                "{{\"query\":\"{}\",\"answer\":\"{}\",\"found\":{},\"confidence\":{:.3},\"confidence_label\":\"{}\",\"engine\":\"{engine}\",\"latency_us\":{latency_us},\"latency_ms\":{:.3},\"results\":[{}]}}",
+                json_escape(&query_text), json_escape(&ans.text), ans.found,
+                ans.confidence, ans.confidence_label,
+                latency_us as f64 / 1000.0, results.join(",")
             );
             respond(&mut stream, "200 OK", "application/json", &out);
         }
@@ -305,24 +332,54 @@ fn handle(mut stream: TcpStream, state: Arc<Mutex<State>>) {
     }
 }
 
-pub fn serve(port: u16, preload: bool) -> Result<(), String> {
+pub fn serve(port: u16, preload: bool, data_path: Option<PathBuf>) -> Result<(), String> {
     let mut st = State::default();
-    if preload {
-        if let Ok(entries) = std::fs::read_dir("docs/books") {
-            let mut paths: Vec<_> = entries.flatten().map(|e| e.path())
-                .filter(|p| p.extension().is_some_and(|e| e == "txt")).collect();
-            paths.sort();
-            for p in paths {
-                if let Ok(text) = std::fs::read_to_string(&p) {
-                    let name = p.file_name().unwrap().to_string_lossy().into_owned();
-                    println!("Preloaded {name}");
-                    st.docs.push((name, text));
+    st.data_path = data_path.clone();
+    let mut restored = false;
+    if let Some(path) = &data_path {
+        if path.exists() {
+            match store::load_docs(path) {
+                Ok(docs) if !docs.is_empty() => {
+                    println!("Restored {} document(s) from {}", docs.len(), path.display());
+                    st.docs = docs;
+                    restored = true;
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    eprintln!(
+                        "warning: could not load {} ({e}); starting fresh.                          Delete the file to silence this.",
+                        path.display()
+                    );
                 }
             }
-            st.rebuild();
         }
     }
+    if !restored && preload {
+        if let Ok(entries) = std::fs::read_dir("docs/books") {
+            let mut paths: Vec<_> = entries.flatten().map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|e| e == "txt" || e == "md"))
+                .collect();
+            paths.sort();
+            for p in paths {
+                if let Ok(raw) = std::fs::read_to_string(&p) {
+                    let name = p.file_name().unwrap().to_string_lossy().into_owned();
+                    match ingest::prepare(&name, &raw) {
+                        Ok(doc) => {
+                            println!("Preloaded {}", doc.name);
+                            st.docs.push((doc.name, doc.text));
+                        }
+                        Err(msg) => eprintln!("warning: skipped preload: {msg}"),
+                    }
+                }
+            }
+        }
+    }
+    st.rebuild();
+    st.persist();
     println!("Indexed {} document(s), {} chunk(s)", st.docs.len(), st.chunks.len());
+    if let Some(path) = &data_path {
+        println!("Documents persist to {} (restart-safe; --no-persist to disable)", path.display());
+    }
     let state = Arc::new(Mutex::new(st));
     let listener = TcpListener::bind(("127.0.0.1", port))
         .map_err(|e| format!("cannot bind 127.0.0.1:{port}: {e}"))?;

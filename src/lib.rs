@@ -1,22 +1,28 @@
 //! RustRAG — a fast, private, local RAG (Retrieval-Augmented Generation) engine in Rust.
 //!
-//! Phase 1+2 (this crate):
+//! v2 (this crate):
+//! - [`ingest`] — validate/clean .txt/.md documents, clear errors
 //! - [`chunk`]  — split documents into overlapping chunks
 //! - [`embed`]  — text -> vectors, behind the [`embed::Embedder`] trait
-//!   (TF-IDF hash embeddings now; Candle + all-MiniLM-L6-v2 plugs in later
-//!   by implementing the same trait — no other code changes)
+//!   (TF-IDF hash embeddings + stemming, synonyms, char trigrams;
+//!   Candle + all-MiniLM-L6-v2 plugs in later by implementing the
+//!   same trait — no other code changes)
 //! - [`index`]  — brute-force cosine search (exact, the correctness baseline)
 //! - [`hnsw`]   — HNSW approximate nearest-neighbour index, written from scratch
+//! - [`answer`] — extractive answer composer with citations + confidence
+//! - [`store`]  — index/document persistence (atomic, human-inspectable)
+//! - [`server`] — std-only HTTP dashboard + JSON API, persistent docs
 //! - [`bench`]  — synthetic benchmark: latency + recall@10, HNSW vs brute force
 //!
-//! Roadmap: Axum REST/WebSocket API, Ollama answer generation with citations,
-//! and a web dashboard (designed separately).
+//! Roadmap: Ollama answer generation, neural embeddings, PDF ingestion.
 
+pub mod answer;
 pub mod bench;
 pub mod chunk;
 pub mod embed;
 pub mod hnsw;
 pub mod index;
+pub mod ingest;
 pub mod rng;
 pub mod server;
 pub mod store;
