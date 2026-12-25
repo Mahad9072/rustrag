@@ -1,0 +1,35 @@
+$ rustrag index docs/sample.txt --chunk-words 60 --overlap 15
+Indexed docs/sample.txt: 557 words -> 13 chunks (60 words, 15 overlap), dim 384
+Index written to rustrag.index
+
+$ rustrag search "how does HNSW graph search work" --top 3
+Query: "how does HNSW graph search work"  (13 chunks, brute force)
+
+1. [chunk 6 @ word 270] score 0.1172
+   simple and always correct, but its cost grows linearly with the collection size. For a few thousand chunks brute force is perfectly fine. For millions of vectors, an approximate index such as HNSW trades a tiny amount of recall for a very large speedup. Measuring recall at ten against brute force re
+
+2. [chunk 5 @ word 225] score 0.0979
+   layer by layer. This finds near exact neighbours while visiting only a tiny fraction of the data, which is why HNSW powers vector databases at large scale. Brute force search compares a query against every stored vector and returns the exact best matches. It is simple and always correct, but its cos
+
+3. [chunk 7 @ word 315] score 0.0646
+   recall at ten against brute force results tells you exactly how much accuracy that trade costs. Embeddings turn meaning into geometry. A TF-IDF embedding weights words by how often they appear in a chunk compared with how rare they are across the whole collection, so distinctive words matter more th
+
+$ rustrag search "privacy sensitive documents local" --top 3 --hnsw
+Query: "privacy sensitive documents local"  (13 chunks, HNSW)
+
+1. [chunk 10 @ word 450] score 0.2523
+   with predictable low latency. Cargo manages builds, tests and dependencies. These properties make Rust a strong choice for search infrastructure, where every millisecond of query latency and every megabyte of memory counts, and where correctness under concurrency matters. Privacy is a core design go
+
+2. [chunk 11 @ word 495] score 0.1752
+   local AI tools. Clinics, law offices and small businesses hold sensitive documents that should not leave their own machines. A local RAG engine indexes those documents on site, answers questions on site, and needs no API keys and no per query billing. Open source components keep the cost at zero and
+
+3. [chunk 12 @ word 540] score 0.1272
+   keep the cost at zero and let users audit exactly what the software does with their data.
+
+$ rustrag bench --n 10000 --dim 384 --queries 100 --ef 64
+Benchmark: 10000 synthetic clustered vectors, dim 384, 100 queries, ef_search 64
+HNSW build time:          3330.5 ms
+Brute-force query:        3112.7 us/query
+HNSW query:                184.9 us/query
+Speedup:                    16.8x
+Recall@10 vs exact:        0.999
