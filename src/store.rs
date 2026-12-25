@@ -1,0 +1,150 @@
+//! Index file persistence: a simple, human-inspectable text format.
+//!
+//! ```text
+//! RUSTRAG1
+//! dim 384
+//! chunks 42
+//! idf <384 space-separated floats>
+//! chunk <id> <start_word> <escaped text, \n and \\ escaped>
+//! vec <384 space-separated floats>
+//! ... (chunk/vec pairs repeat)
+//! ```
+
+use crate::chunk::Chunk;
+use std::fmt::Write as _;
+use std::fs;
+use std::io;
+use std::path::Path;
+
+pub struct StoredIndex {
+    pub dim: usize,
+    pub idf: Vec<f32>,
+    pub chunks: Vec<Chunk>,
+    pub vectors: Vec<Vec<f32>>,
+}
+
+fn escape(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('\n', "\\n")
+}
+
+fn unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('\\') => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn floats(v: &[f32]) -> String {
+    let mut s = String::new();
+    for (i, x) in v.iter().enumerate() {
+        if i > 0 {
+            s.push(' ');
+        }
+        let _ = write!(s, "{x:.6}");
+    }
+    s
+}
+
+fn parse_floats(s: &str) -> io::Result<Vec<f32>> {
+    s.split_whitespace()
+        .map(|t| {
+            t.parse::<f32>()
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+        })
+        .collect()
+}
+
+pub fn save(path: &Path, index: &StoredIndex) -> io::Result<()> {
+    let mut out = String::new();
+    out.push_str("RUSTRAG1\n");
+    let _ = writeln!(out, "dim {}", index.dim);
+    let _ = writeln!(out, "chunks {}", index.chunks.len());
+    let _ = writeln!(out, "idf {}", floats(&index.idf));
+    for (chunk, vec) in index.chunks.iter().zip(&index.vectors) {
+        let _ = writeln!(
+            out,
+            "chunk {} {} {}",
+            chunk.id,
+            chunk.start_word,
+            escape(&chunk.text)
+        );
+        let _ = writeln!(out, "vec {}", floats(vec));
+    }
+    fs::write(path, out)
+}
+
+pub fn load(path: &Path) -> io::Result<StoredIndex> {
+    let raw = fs::read_to_string(path)?;
+    let mut lines = raw.lines();
+    let bad = |msg: &str| io::Error::new(io::ErrorKind::InvalidData, msg.to_string());
+
+    if lines.next() != Some("RUSTRAG1") {
+        return Err(bad("not a RustRAG index file (missing RUSTRAG1 header)"));
+    }
+    let dim: usize = lines
+        .next()
+        .and_then(|l| l.strip_prefix("dim "))
+        .and_then(|v| v.parse().ok())
+        .ok_or_else(|| bad("missing dim line"))?;
+    let count: usize = lines
+        .next()
+        .and_then(|l| l.strip_prefix("chunks "))
+        .and_then(|v| v.parse().ok())
+        .ok_or_else(|| bad("missing chunks line"))?;
+    let idf = parse_floats(
+        lines
+            .next()
+            .and_then(|l| l.strip_prefix("idf "))
+            .ok_or_else(|| bad("missing idf line"))?,
+    )?;
+
+    let mut chunks = Vec::with_capacity(count);
+    let mut vectors = Vec::with_capacity(count);
+    for _ in 0..count {
+        let line = lines.next().ok_or_else(|| bad("unexpected end of index"))?;
+        let rest = line
+            .strip_prefix("chunk ")
+            .ok_or_else(|| bad("expected chunk line"))?;
+        let mut parts = rest.splitn(3, ' ');
+        let id: usize = parts
+            .next()
+            .and_then(|v| v.parse().ok())
+            .ok_or_else(|| bad("bad chunk id"))?;
+        let start_word: usize = parts
+            .next()
+            .and_then(|v| v.parse().ok())
+            .ok_or_else(|| bad("bad chunk start_word"))?;
+        let text = unescape(parts.next().unwrap_or(""));
+        chunks.push(Chunk {
+            id,
+            text,
+            start_word,
+        });
+
+        let vline = lines.next().ok_or_else(|| bad("unexpected end of index"))?;
+        let vrest = vline
+            .strip_prefix("vec ")
+            .ok_or_else(|| bad("expected vec line"))?;
+        vectors.push(parse_floats(vrest)?);
+    }
+    Ok(StoredIndex {
+        dim,
+        idf,
+        chunks,
+        vectors,
+    })
+}
