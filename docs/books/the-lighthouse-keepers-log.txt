@@ -1,0 +1,17 @@
+The Lighthouse Keeper's Log
+A short sample story written for RustRAG testing. Original text, free to use.
+
+Entry One: Arrival
+I arrived at the lighthouse on the first morning of October, carrying one suitcase, a brass key, and instructions written by a man who had kept this light for thirty years. The tower stands on black rock at the mouth of the harbour, and its lamp turns above the water every twelve seconds. My duties are simple to list and hard to keep: clean the lens, wind the clockwork, record the weather, and never, under any circumstances, let the light go dark before dawn. The village across the bay sends supplies by boat each Friday, weather permitting.
+
+Entry Two: The Storm
+On the ninth night a storm came down from the north with rain that struck the glass like thrown gravel. The sea rose until waves broke against the gallery rail, forty feet above the rocks. I trimmed the lamp and watched a fishing boat feel its way home, rising and falling in the beam. Twice she vanished in the troughs and twice she returned, and I found I was counting her appearances the way a man counts a heartbeat. She made the harbour before midnight. In the log I wrote only: wind northwest, gale, one vessel guided in. Some things the official record cannot hold.
+
+Entry Three: The Cat
+A cat has adopted the lighthouse. She arrived in the supply crate, asleep on a sack of potatoes, and refused every offer to return her to the village. I have named her Wick, because she sits beside the lamp room door each evening as if waiting to be lit. She hunts mice in the oil store and sleeps through storms that keep me awake. The keeper before me kept a dog; the keeper before him, I am told, kept a parrot that could imitate the foghorn. Every keeper, it seems, is issued one companion by the sea.
+
+Entry Four: Fog
+Fog is worse than storm. In a storm you can see the danger; in fog the world ends at the railing and the foghorn must do the work of the light. I sounded it every thirty seconds for two days, and the echoes came back off cliffs I could not see, so the tower seemed surrounded by other towers, all calling to one another. Ships answered with their own horns, low and patient. When the fog finally tore apart on the third morning, the harbour lay below me bright and ordinary, and I laughed out loud at the sight of rooftops.
+
+Entry Five: The Letter
+The letter from the lighthouse board arrived with the Friday boat. The lamp will be automated in spring, fitted with an electric light and a sensor, and no keeper will be needed on the rock. I read it twice and then climbed the ninety four steps to clean a lens that will soon clean itself. I do not begrudge the machine its work; it will not sleep, or sicken, or grow old. But a light that no one tends is only a signal. A light that someone tends is a promise. I will keep the promise until spring, and Wick, I suspect, will keep it after me.

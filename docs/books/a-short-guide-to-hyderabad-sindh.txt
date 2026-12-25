@@ -1,0 +1,17 @@
+A Short Guide to Hyderabad, Sindh
+A short sample guide written for RustRAG testing. Original text, free to use.
+
+The City on the Indus
+Hyderabad is one of the oldest cities in Pakistan, founded in 1768 by Mian Ghulam Shah Kalhoro on the eastern bank of the River Indus. For centuries it has been a trading centre where routes from the sea, the desert, and the north meet. The old city still shows this history in its narrow lanes, carved wooden balconies, and crowded bazaars. The famous Pakka Qila, a fort built in the eighteenth century, rises above the neighbourhoods around it, and from its walls the whole city spreads out toward the river.
+
+Bazaars and Craft
+Shahi Bazaar is among the oldest markets in the region, a long covered street of shops selling cloth, spices, jewellery, and the glass bangles for which Hyderabad is famous across Pakistan. Workshops in the city produce ajrak, the deep red and indigo block printed cloth of Sindh, along with lacquer work, pottery, and embroidered caps. A visitor who walks the bazaar in the morning hears several languages at once: Sindhi, Urdu, Seraiki, and the bargaining of traders who have done business in the same lanes for generations.
+
+Food of the City
+Hyderabad is known for its food as much as its history. The city claims some of the finest biryani in Sindh, layered rice with meat, potatoes, and whole spices, sold from small shops that empty their great pots by mid afternoon. In the evening, stalls serve gola ganda, shaved ice with syrups and condensed milk, and falooda, a sweet noodle drink that cools the hottest day. Tea stalls called hotels serve karak chai in small cups, and no business meeting in the city truly begins until the first cup arrives.
+
+Climate and the River
+Summers in Hyderabad are fierce, with temperatures regularly passing forty five degrees, and the hot wind called loo blows dust through the streets in May and June. Winters are mild and pleasant. The Indus, which once flowed close to the fort, has shifted its course over the centuries, but the Kotri barrage nearby still controls water for farms across lower Sindh. During the monsoon the river rises, and families gather on the embankment in the evening to watch the water and eat roasted corn.
+
+Learning and New Hyderabad
+The city is also a centre of learning. Universities and colleges draw students from across Sindh, studying engineering, medicine, and artificial intelligence among many other fields. New housing schemes and shopping streets have grown toward the highway, while the old city keeps its slower rhythm of courtyards and evening gatherings. Hyderabad rewards the patient visitor: a morning in the bazaar, biryani at noon, the fort at sunset, and chai under the trees when the heat finally breaks.

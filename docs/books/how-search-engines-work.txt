@@ -1,0 +1,17 @@
+How Search Engines Work
+A short sample book written for RustRAG testing. Original text, free to use.
+
+Chapter 1: Crawling the Web
+A search engine begins by discovering pages. Programs called crawlers or spiders follow links from page to page, downloading copies of what they find. A crawler starts with a list of seed addresses, visits each one, extracts the links inside, and adds new addresses to its queue. Politeness rules matter: a good crawler waits between requests to the same site, respects the robots.txt file, and identifies itself honestly. The largest crawlers visit billions of pages, yet they still miss much of the web because some pages require logins, some hide behind forms, and some change faster than any crawler can return.
+
+Chapter 2: Building an Index
+Downloading pages is only half the work. To answer questions quickly, the engine builds an inverted index: for every word, a list of the documents that contain it. When you search for two words, the engine intersects their lists instead of reading every page. Modern indexes also store positions, so phrase searches can check whether words appear next to each other. Compression keeps these lists small, because a list of document numbers can be stored as differences between consecutive numbers, and small differences need fewer bits. The index is the real product of a search engine; the crawler merely feeds it.
+
+Chapter 3: Ranking Results
+Finding matching pages is easy compared with ordering them. Early engines counted how often query words appeared, and spammers quickly learned to repeat words hundreds of times. The breakthrough idea behind PageRank was to treat links as votes: a page linked by many important pages is probably important itself. Modern ranking mixes hundreds of signals, including freshness, location, language, how well the title matches the query, and whether earlier searchers clicked the result and stayed. No single signal decides; a learning-to-rank model weighs them together, trained on human judgments of relevance.
+
+Chapter 4: Understanding the Question
+Searchers type short, ambiguous queries. The engine must guess intent: is the user looking for a definition, a product to buy, a place nearby, or a specific website? Query understanding expands abbreviations, corrects spelling, and recognises entities such as people, cities, and dates. Semantic search goes further by embedding queries and documents into vectors, so a question about cheap flights can match a page that says budget airfares even without shared words. This is exactly the idea behind vector databases and retrieval augmented generation.
+
+Chapter 5: Speed Above All
+A search that takes two seconds feels broken. Engines therefore split the index across thousands of machines, each holding a slice, and ask all of them in parallel. The slowest machine decides the response time, so engineers watch tail latency, the ninety ninth percentile, not the average. Caching helps too: popular queries are answered from memory. Every design choice trades freshness, completeness, and cost against speed, because users forgive a slightly imperfect ranking far more readily than a slow page.
