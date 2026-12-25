@@ -1,12 +1,12 @@
 [package]
 name = "rustrag"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Fast, private, local RAG engine in Rust — chunking, TF-IDF hash embeddings, brute-force + HNSW vector search from scratch"
+description = "Fast, private, local RAG engine in Rust — semantic TF-IDF embeddings, HNSW search from scratch, cited extractive answers, zero dependencies"
 license = "MIT"
 
-# Zero external dependencies in Phase 1+2: pure std Rust.
-# Phase 3 will add axum (API) and candle (MiniLM embeddings) behind the Embedder trait.
+# Zero external dependencies: pure std Rust (server included).
+# Neural embeddings (Candle + MiniLM) plug in behind the Embedder trait later.
 
 [profile.release]
 opt-level = 3

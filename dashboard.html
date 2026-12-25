@@ -319,11 +319,11 @@ footer{padding-block:var(--gap-section) 48px;color:var(--steel-300);font-size:.9
    Live chunks/docs come from GET /api/stats; search via POST /api/search. */
 const DATA = {
   sample: false,
-  latencyMs: 0.185,
+  latencyMs: 0.188,
   recallAt10: 0.999,
   bench: [
-    { n: 10000, brute: 3.113, hnsw: 0.185 },
-    { n: 50000, brute: 16.0,  hnsw: 0.385 },
+    { n: 10000, brute: 2.829, hnsw: 0.188 },
+    { n: 50000, brute: 14.988, hnsw: 0.338 },
   ],
   docs: [],
   passages: [],
@@ -550,7 +550,7 @@ async function ingest(file) {
   try {
     const text = await file.text();
     const res = await fetch(`/api/index?name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "Content-Type": "text/plain" }, body: text });
-    if (!res.ok) throw new Error("server " + res.status);
+    if (!res.ok) { const e = await res.json().catch(() => ({})); li.remove(); return fail(e.error || ("server " + res.status)); }
     const data = await res.json();
     n.textContent = data.chunks === 1 ? "1 chunk" : `${fmt(data.chunks)} chunks`;
     count($("st-chunks"), totalChunks, totalChunks = data.total_chunks, 0, 500);
@@ -602,13 +602,15 @@ async function retrieve(q) {
     const res = await fetch("/api/search", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query: q, top: 3 }) });
     if (!res.ok) throw new Error("server " + res.status);
     const data = await res.json();
-    if (!data.results.length) return { text: "Nothing indexed yet. Drop a .txt book above, then ask again.", cites: [] };
+    if (!data.results.length && !data.answer) return { text: "Nothing indexed yet. Drop a .txt/.md book above, then ask again.", cites: [] };
     const cites = data.results.map(r => {
       const sents = r.text.match(/[^.!?]+[.!?]+/g)?.map(x => x.trim()).filter(Boolean) || [r.text];
       return { p: { doc: r.document, loc: `chunk ${r.chunk_id} \u00b7 score ${r.score.toFixed(3)}`, s: sents }, hl: [0] };
     });
-    const text = cites.map((c, i) => c.p.s.slice(0, 2).join(" ") + `[${i + 1}]`).join(" ");
-    return { text, cites };
+    // Engine-composed extractive answer with [n] citations + confidence.
+    const conf = data.found ? ` (confidence ${Math.round(data.confidence * 100)}%, ${data.confidence_label})` : "";
+    const text = (data.answer || cites.map((c, i) => c.p.s.slice(0, 2).join(" ") + `[${i + 1}]`).join(" ")) + conf;
+    return { text, cites: data.found ? cites : [] };
   } catch { return retrieveLocal(q); }
 }
 async function ask(q, stream = true) {
